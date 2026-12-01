@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Steam Collections</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">Steam Collections</div>
+  <div id="accounts" class="accounts"></div>
+  <label class="mirror" title="Every change you make here is also made on the other account">
+    <input type="checkbox" id="mirror"><span class="switch"></span>
+    <span>Keep both accounts the same</span>
+  </label>
+  <div class="spacer"></div>
+  <button class="ghost" id="btn-reorder">Reorder</button>
+  <button class="ghost" id="btn-copy">Copy layout</button>
+  <button class="ghost" id="btn-backups">Backups</button>
+  <button class="ghost" id="btn-log">Activity</button>
+</header>
+<div id="banner" class="banner" hidden></div>
+<main class="layout">
+  <aside class="side">
+    <div id="views"></div>
+    <div class="side-head">
+      <span>Collections</span>
+      <button class="icon" id="btn-new" title="New collection">+</button>
+    </div>
+    <div id="colls"></div>
+  </aside>
+  <section class="content">
+    <div class="toolbar">
+      <input id="search" type="search" placeholder="Search games…  ( / )" autocomplete="off">
+      <select id="type">
+        <option value="games">Games</option>
+        <option value="nonsteam">Non-Steam games</option>
+        <option value="all">Everything</option>
+        <option value="tools">Software &amp; tools</option>
+        <option value="demos">Demos</option>
+        <option value="music">Soundtracks</option>
+      </select>
+      <select id="sort">
+        <option value="name">Name</option>
+        <option value="playtime">Playtime</option>
+        <option value="recent">Last played</option>
+        <option value="purchased">Recently added</option>
+        <option value="ncoll">Fewest collections</option>
+      </select>
+      <label class="line-chk"><input type="checkbox" id="showhidden"> Show hidden games</label>
+      <div class="spacer"></div>
+      <span id="count" class="muted"></span>
+    </div>
+    <div class="list-head">
+      <label class="chk"><input type="checkbox" id="selall"></label>
+      <span>Game</span><span>Collections</span><span class="r">Played</span>
+    </div>
+    <div id="list" class="list"></div>
+  </section>
+</main>
+<div id="bulk" class="bulk" hidden>
+  <span id="bulk-n"></span>
+  <button id="bulk-add">Collections…</button>
+  <button id="bulk-move" hidden>Move to…</button>
+  <button id="bulk-hide" class="ghost">Hide in Steam</button>
+  <button id="bulk-unhide" class="ghost" hidden>Unhide</button>
+  <button id="bulk-out" class="ghost" hidden>Remove from this collection</button>
+  <button id="bulk-clear" class="ghost">Clear</button>
+</div>
+<div id="pop" class="pop" hidden></div>
+<div id="modal" class="modal" hidden><div class="dialog" id="dialog"></div></div>
+<div id="toasts" class="toasts"></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>
