@@ -4,11 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Steam Collections</title>
+<meta name="theme-color" content="#11151c">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header class="top">
-  <div class="brand">Steam Collections</div>
+  <div class="brand"><img src="icon.svg" alt="">Steam Collections</div>
   <div id="accounts" class="accounts"></div>
   <label class="mirror" title="Every change you make here is also made on the other account">
     <input type="checkbox" id="mirror"><span class="switch"></span>
@@ -69,6 +71,7 @@
   <button id="bulk-clear" class="ghost">Clear</button>
 </div>
 <div id="pop" class="pop" hidden></div>
+<div id="ctx" class="ctx" hidden></div>
 <div id="modal" class="modal" hidden><div class="dialog" id="dialog"></div></div>
 <div id="toasts" class="toasts"></div>
 <script type="module" src="app.js"></script>

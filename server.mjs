@@ -1,7 +1,7 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
-import { exec } from 'node:child_process';
+import { exec, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import * as steam from './lib/steam.mjs';
 import { simulate, portable, layoutOps, syncOps, isSystem } from './lib/model.mjs';
@@ -263,10 +263,20 @@ const routes = {
   },
 };
 
-const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' };
+routes['POST /api/ping'] = () => ({ ok: true });
+routes['POST /api/quit'] = () => { setTimeout(() => process.exit(0), 200); return { ok: true }; };
+// Open a steam:// link (play, library page, store page) in the Steam client.
+routes['POST /api/open'] = ({ url }) => {
+  if (!/^steam:\/\/(rungameid|nav\/games\/details|store)\/\d+$/.test(String(url))) throw new Error('not allowed');
+  exec(`start "" "${url}"`);
+  return { ok: true };
+};
+
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.png': 'image/png', '.json': 'application/json' };
 
 http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
+  lastSeen = Date.now();
   const route = routes[`${req.method} ${url.pathname}`];
   if (route) {
     let body = '';
@@ -295,10 +305,43 @@ http.createServer(async (req, res) => {
   res.writeHead(200, { 'content-type': MIME[path.extname(file)] || 'application/octet-stream' });
   fs.createReadStream(file).pipe(res);
 }).on('error', (e) => {
-  if (e.code === 'EADDRINUSE') { console.log('Already running, opening it in your browser.'); exec(`start "" http://localhost:${PORT}`); setTimeout(() => process.exit(0), 500); }
+  if (e.code === 'EADDRINUSE') { console.log('Already running, opening its window.'); openWindow(); setTimeout(() => process.exit(0), 800); }
   else throw e;
 }).listen(PORT, '127.0.0.1', async () => {
-  console.log(`Steam Collections running at http://localhost:${PORT}  (close this window to stop)`);
+  console.log(`Steam Collections running at http://localhost:${PORT}`);
   await serial(poll).catch(() => {});
-  if (!process.env.NO_OPEN) exec(`start "" http://localhost:${PORT}`);
+  if (!process.env.NO_OPEN) openWindow();
 });
+
+// ---------------------------------------------------------------- app window
+// Opens the UI as its own app window (no tabs or address bar) using Chrome or
+// Edge's app mode, with a separate profile so it gets its own taskbar entry and
+// remembers its size and position. Falls back to the default browser.
+function findBrowser() {
+  const env = process.env;
+  const cands = [
+    env.BROWSER,
+    `${env['ProgramFiles(x86)']}/Microsoft/Edge/Application/msedge.exe`,
+    `${env.ProgramFiles}/Microsoft/Edge/Application/msedge.exe`,
+    `${env.ProgramFiles}/Google/Chrome/Application/chrome.exe`,
+    `${env['ProgramFiles(x86)']}/Google/Chrome/Application/chrome.exe`,
+    `${env.LOCALAPPDATA}/Google/Chrome/Application/chrome.exe`,
+    `${env.ProgramFiles}/BraveSoftware/Brave-Browser/Application/brave.exe`,
+  ];
+  return cands.find((p) => p && fs.existsSync(p));
+}
+function openWindow() {
+  const url = `http://localhost:${PORT}`;
+  const exe = findBrowser();
+  if (!exe) return exec(`start "" ${url}`);
+  spawn(exe, [`--app=${url}`, `--user-data-dir=${path.join(ROOT, 'data', 'window')}`, '--window-size=1320,860',
+    '--no-first-run', '--no-default-browser-check', '--disable-features=Translate'], { detached: true, stdio: 'ignore' }).unref();
+}
+
+// When started in the background (no console), quit a while after the window
+// is closed, unless changes are still waiting for an account to log in.
+let lastSeen = Date.now();
+if (process.env.BACKGROUND || process.argv.includes('--background')) setInterval(() => {
+  const waiting = Object.values(state.accounts).some((a) => a.pending?.length || a.syncFrom);
+  if (Date.now() - lastSeen > 90000 && !waiting) { console.log('Window closed, exiting.'); process.exit(0); }
+}, 15000);

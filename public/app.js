@@ -159,7 +159,7 @@ function renderList() {
       <span class="chk"><input type="checkbox" ${sel.has(g.id) ? 'checked' : ''}></span>
       <div class="game"><img loading="lazy" data-id="${g.id}" data-name="${esc(g.name)}" ${isShortcut(g) ? `data-local="1" src="/img/${cur}/${g.id}"` : `src="https://cdn.cloudflare.steamstatic.com/steam/apps/${g.id}/capsule_184x69.jpg"`} onerror="imgFail(this)" alt="">
         <span class="t" title="${esc(g.name)}">${esc(g.name)}</span>${isShortcut(g) ? '<span class="tag ns">Non-Steam</span>' : ''}</div>
-      <div class="chips">${cs.map((c) => `<span class="chip ${c.id === 'favorite' ? 'fav' : c.id === 'hidden' ? 'hid' : ''}">${esc(c.id === 'favorite' ? '★ Favorites' : c.name)}${c.editable ? `<button data-rm="${esc(c.id)}" title="Remove from ${esc(c.name)}">×</button>` : ''}</span>`).join('')}
+      <div class="chips">${cs.map((c) => `<span class="chip ${c.id === 'favorite' ? 'fav' : c.id === 'hidden' ? 'hid' : ''}" data-c="${esc(c.id)}">${esc(c.id === 'favorite' ? '★ Favorites' : c.name)}${c.editable ? `<button data-rm="${esc(c.id)}" title="Remove from ${esc(c.name)}">×</button>` : ''}</span>`).join('')}
         <button class="addchip" data-add="${g.id}">+ collections</button>
         <button class="addchip" data-hide="${g.id}">${hid.has(g.id) ? 'unhide' : 'hide'}</button></div>
       <span class="r muted">${fmtTime(g.playtime)}</span></div>`;
@@ -211,14 +211,6 @@ function picker(anchor, { title, colls, onPick, allowNew = true, counts }) {
   box.onclick = (e) => { const o = e.target.closest('[data-i]'); if (o) pick(+o.dataset.i); };
   draw(); inp.focus();
 }
-function menu(anchor, entries) {
-  const pop = $('#pop');
-  pop.innerHTML = `<div class="menu">${entries.map((e, i) => `<div class="opt ${e.bad ? 'bad' : ''}" data-i="${i}">${esc(e.label)}</div>`).join('')}</div>`;
-  pop.hidden = false;
-  const r = anchor.getBoundingClientRect();
-  pop.style.top = `${r.bottom + 4}px`; pop.style.left = `${Math.min(r.left, innerWidth - 290)}px`;
-  pop.onclick = (e) => { const o = e.target.closest('[data-i]'); if (o) { closePop(); entries[+o.dataset.i].run(); } };
-}
 function closePop() {
   const pop = $('#pop');
   if (pop.hidden) return;
@@ -266,6 +258,7 @@ function checklist(anchor, ids) {
     ids.forEach((i) => (add ? e.apps.add(i) : e.apps.delete(i)));
     draw();
     const coll = cid === 'hidden' ? { sysId: 'hidden', name: 'Hidden' } : ref(e.c);
+    if (add && !SYS.has(cid)) recent.use(cid);
     send([{ op: add ? 'add' : 'remove', coll, appids: ids }], '', { quiet: true });
   };
   const create = () => {
@@ -489,14 +482,7 @@ $('#banner').onclick = async (e) => {
 
 document.querySelector('.side').onclick = (e) => {
   const more = e.target.closest('[data-more]');
-  if (more) { const c = collById(more.dataset.more); e.stopPropagation();
-    const pos = orderable().findIndex((x) => x.id === c.id), last = orderable().length - 1;
-    if (c.system) return menu(more, [{ label: `Select its ${c.apps.length} games`, run: () => { c.apps.forEach((a) => sel.add(a)); render(); } }]);
-    return menu(more, [
-      ...(pos > 0 ? [{ label: '⇈ Move to top', run: () => moveColl(c.id, 0) }, { label: '↑ Move up', run: () => moveColl(c.id, pos - 1) }] : []),
-      ...(pos < last ? [{ label: '↓ Move down', run: () => moveColl(c.id, pos + 1) }, { label: '⇊ Move to bottom', run: () => moveColl(c.id, last) }] : []),
-      { label: 'Move to position…', run: () => moveToPosition(c) },
-      { label: 'Rename', run: () => renameColl(c) }, { label: `Select its ${c.apps.length} games`, run: () => { c.apps.forEach((a) => sel.add(a)); render(); } }, { label: 'Delete', bad: true, run: () => deleteColl(c) }]); }
+  if (more) { e.stopPropagation(); const r = more.getBoundingClientRect(); return viewMenu(more.dataset.more, r.left, r.bottom + 4); }
   const row = e.target.closest('[data-view]');
   if (row) { view = row.dataset.view; lastIdx = null; $('#list').scrollTop = 0; render(); }
 };
@@ -597,6 +583,144 @@ document.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key === 'a') { e.preventDefault(); shown.forEach((g) => sel.add(g.id)); render(); }
 });
 
+// ------------------------------------------------------------ right-click menus
+const ctx = $('#ctx');
+const at = (x, y) => ({ getBoundingClientRect: () => ({ left: x, right: x, top: y, bottom: y, width: 0, height: 0 }) });
+// items: { label, icon, hint, run, bad, disabled, checked } | '-' | { header }
+function ctxMenu(x, y, items) {
+  closePop();
+  items = items.filter(Boolean);
+  while (items[items.length - 1] === '-') items.pop();
+  ctx.innerHTML = items.map((it, i) => it === '-' ? '<div class="sep"></div>'
+    : it.header ? `<div class="hdr" title="${esc(it.header)}">${esc(it.header)}</div>`
+    : `<div class="mi ${it.bad ? 'bad' : ''} ${it.disabled ? 'dis' : ''}" data-i="${i}"><span class="ic">${it.checked ? '✓' : it.icon || ''}</span><span class="lb">${esc(it.label)}</span>${it.hint ? `<span class="hint">${esc(it.hint)}</span>` : ''}</div>`).join('');
+  ctx.hidden = false; ctx.classList.remove('in'); void ctx.offsetWidth; ctx.classList.add('in');
+  const w = ctx.offsetWidth, h = ctx.offsetHeight;
+  ctx.style.left = `${Math.max(6, Math.min(x, innerWidth - w - 6))}px`;
+  ctx.style.top = `${y + h > innerHeight - 6 ? Math.max(6, y - h) : y}px`;
+  let hl = -1;
+  const opts = [...ctx.querySelectorAll('.mi:not(.dis)')];
+  const mark = () => opts.forEach((o, k) => o.classList.toggle('hl', k === hl));
+  ctx.onmousemove = (e) => { const m = e.target.closest('.mi:not(.dis)'); hl = opts.indexOf(m); mark(); };
+  ctx.onclick = (e) => { const m = e.target.closest('[data-i]'); if (!m) return; const it = items[+m.dataset.i]; if (it.disabled) return; closeCtx(); it.run(); };
+  ctx._key = (e) => {
+    if (e.key === 'ArrowDown') { hl = (hl + 1) % opts.length; mark(); }
+    else if (e.key === 'ArrowUp') { hl = (hl - 1 + opts.length) % opts.length; mark(); }
+    else if (e.key === 'Enter' && opts[hl]) opts[hl].click();
+    else if (e.key !== 'Escape') return;
+    else closeCtx();
+    e.preventDefault(); e.stopPropagation();
+  };
+}
+function closeCtx() { ctx.hidden = true; ctx._key = null; }
+const ctxOpen = () => !ctx.hidden;
+
+// Open something in the Steam client (via the tool, so the browser doesn't ask each time).
+const openSteam = (url) => api('/api/open', { url }).catch((e) => toast(e.message, 'bad'));
+// Non-Steam games are launched by a 64-bit game id built from their app id.
+const runId = (g) => (isShortcut(g) ? ((BigInt(g.id) << 32n) | 0x02000000n).toString() : String(g.id));
+
+// Collections you used most recently, offered directly in the right-click menu.
+const recent = {
+  get: () => { try { return JSON.parse(store.get('recentColls') || '[]'); } catch { return []; } },
+  use: (id) => store.set('recentColls', JSON.stringify([id, ...recent.get().filter((x) => x !== id)].slice(0, 5))),
+};
+const copyText = (t) => navigator.clipboard.writeText(t).then(() => toast('Copied'), () => toast("Couldn't copy", 'bad'));
+const selectIds = (ids) => { ids.forEach((a) => sel.add(a)); render(); };
+
+function gameMenu(x, y, id) {
+  if (!sel.has(id)) { sel.clear(); sel.add(id); lastIdx = shown.findIndex((g) => g.id === id); renderList(); renderBulk(); }
+  const ids = [...sel], one = ids.length === 1, g = acc().games.find((x) => x.id === id);
+  const names = ids.map((i) => acc().games.find((x) => x.id === i)?.name).filter(Boolean);
+  const hid = hiddenSet(), fav = new Set(sysColl('favorite').apps);
+  const allFav = ids.every((i) => fav.has(i)), allHid = ids.every((i) => hid.has(i));
+  const here = view !== 'all' && view !== 'uncat' ? collById(view) || sysColl(view) : null;
+  const inColl = here && here.editable && !SYS.has(here.id);
+  const quick = recent.get().map(collById).filter((c) => c && c.editable && !c.system && c.id !== here?.id).slice(0, 4);
+  const toggleIn = (c) => {
+    const all = ids.every((i) => c.apps.includes(i));
+    if (!all) recent.use(c.id);
+    send([{ op: all ? 'remove' : 'add', coll: ref(c), appids: ids }], all ? `Removed ${one ? `“${g.name}”` : ids.length} from “${c.name}”` : `Added ${one ? `“${g.name}”` : ids.length} to “${c.name}”`);
+  };
+  ctxMenu(x, y, [
+    { header: one ? g.name : `${ids.length} games selected` },
+    ...(one ? [
+      { icon: '▶', label: 'Play', run: () => openSteam(`steam://rungameid/${runId(g)}`) },
+      { icon: '◫', label: 'Show in Steam library', run: () => openSteam(`steam://nav/games/details/${g.id}`) },
+      !isShortcut(g) && { icon: '⌂', label: 'Store page', run: () => openSteam(`steam://store/${g.id}`) },
+      '-'] : []),
+    { icon: '☰', label: 'Collections…', hint: 'dbl-click', run: () => checklist(at(x, y), ids) },
+    ...quick.map((c) => ({ checked: ids.every((i) => c.apps.includes(i)), label: c.name, run: () => toggleIn(c) })),
+    inColl && { icon: '⇄', label: 'Move to…', run: () => moveTo(ids, at(x, y)) },
+    inColl && { icon: '−', label: `Remove from “${here.name}”`, run: () => { sel.clear(); send([{ op: 'remove', coll: ref(here), appids: ids }], `Removed ${ids.length} from “${here.name}”`); } },
+    '-',
+    { icon: '★', label: allFav ? 'Remove from Favorites' : 'Add to Favorites', run: () => send([{ op: allFav ? 'remove' : 'add', coll: { sysId: 'favorite', name: 'Favorites' }, appids: ids }], allFav ? 'Removed from Favorites' : 'Added to Favorites') },
+    { icon: allHid ? '◉' : '◌', label: allHid ? 'Unhide' : 'Hide in Steam', run: () => setHidden(ids, !allHid) },
+    '-',
+    { icon: '⧉', label: one ? 'Copy name' : `Copy ${ids.length} names`, run: () => copyText(names.join('\n')) },
+    { icon: '▦', label: 'Select all shown', hint: 'Ctrl+A', run: () => selectIds(shown.map((g) => g.id)) },
+    sel.size > 1 && { icon: '✕', label: 'Clear selection', hint: 'Esc', run: () => { sel.clear(); render(); } },
+  ]);
+}
+
+// Menu for a sidebar entry (view or collection), also used by its ⋯ button.
+function viewMenu(v, x, y) {
+  const open = { icon: '→', label: 'Open', run: () => { view = v; lastIdx = null; $('#list').scrollTop = 0; render(); } };
+  if (v === 'all' || v === 'uncat') {
+    return ctxMenu(x, y, [open, { icon: '▦', label: 'Select all shown games', run: () => { view = v; render(); selectIds(shown.map((g) => g.id)); } }]);
+  }
+  const c = collById(v) || sysColl(v);
+  const selAll = { icon: '▦', label: `Select its ${c.apps.length} games`, run: () => selectIds(c.apps) };
+  const addSel = sel.size && c.editable && { icon: '+', label: `Add ${sel.size} selected game${sel.size > 1 ? 's' : ''} here`, run: () => { if (!SYS.has(c.id)) recent.use(c.id); send([{ op: 'add', coll: ref(c), appids: [...sel] }], `Added ${sel.size} to “${c.name}”`); } };
+  if (SYS.has(v) || c.system) return ctxMenu(x, y, [{ header: c.id === 'favorite' ? '★ Favorites' : c.name }, open, selAll, addSel]);
+  const order = orderable(), pos = order.findIndex((x) => x.id === c.id), last = order.length - 1;
+  ctxMenu(x, y, [
+    { header: c.name },
+    open, addSel, selAll,
+    '-',
+    pos > 0 && { icon: '⇈', label: 'Move to top', run: () => moveColl(c.id, 0) },
+    pos > 0 && { icon: '↑', label: 'Move up', run: () => moveColl(c.id, pos - 1) },
+    pos < last && { icon: '↓', label: 'Move down', run: () => moveColl(c.id, pos + 1) },
+    pos < last && { icon: '⇊', label: 'Move to bottom', run: () => moveColl(c.id, last) },
+    { icon: '#', label: 'Move to position…', run: () => moveToPosition(c) },
+    '-',
+    { icon: '✎', label: 'Rename…', run: () => renameColl(c) },
+    { icon: '⧉', label: 'Copy name', run: () => copyText(c.name) },
+    { icon: '🗑', label: 'Delete…', bad: true, run: () => deleteColl(c) },
+  ]);
+}
+
+document.addEventListener('contextmenu', (e) => {
+  // keep the normal menu (copy/paste) in text boxes
+  if (e.target.closest('input[type=text], input[type=search], textarea')) return;
+  e.preventDefault();
+  if (!$('#modal').hidden) return;
+  const chip = e.target.closest('.chip[data-c]'), row = e.target.closest('#list .row'), side = e.target.closest('.side [data-view]');
+  if (chip && row) {
+    const c = acc().collections.find((x) => x.id === chip.dataset.c), g = acc().games.find((x) => x.id === +row.dataset.id);
+    if (!c) return;
+    return ctxMenu(e.clientX, e.clientY, [{ header: c.id === 'favorite' ? '★ Favorites' : c.name },
+      { icon: '→', label: 'Open collection', run: () => { view = c.id; render(); } },
+      c.editable && { icon: '−', label: `Remove “${g.name}” from it`, run: () => send([{ op: 'remove', coll: ref(c), appids: [g.id] }], `Removed “${g.name}” from “${c.name}”`) }]);
+  }
+  if (row) return gameMenu(e.clientX, e.clientY, +row.dataset.id);
+  if (side) return viewMenu(side.dataset.view, e.clientX, e.clientY);
+  closeCtx();
+});
+document.addEventListener('mousedown', (e) => { if (ctxOpen() && !e.target.closest('#ctx')) closeCtx(); }, true);
+document.addEventListener('keydown', (e) => { if (ctxOpen() && ctx._key) ctx._key(e); }, true);
+addEventListener('blur', closeCtx);
+addEventListener('resize', closeCtx);
+document.addEventListener('scroll', closeCtx, true);
+$('#list').ondblclick = (e) => {
+  const row = e.target.closest('.row'); if (!row || e.target.closest('button, input')) return;
+  const id = +row.dataset.id;
+  checklist(at(e.clientX, e.clientY), sel.has(id) && sel.size > 1 ? [...sel] : [id]);
+};
+
+// Tell the tool the window is still open (it quits a while after it's closed).
+setInterval(() => api('/api/ping', {}).catch(() => {}), 20000);
+
 // keep in sync with Steam (and with changes made in the Steam client itself)
-setInterval(() => { if (!busy && document.visibilityState === 'visible' && $('#pop').hidden && $('#modal').hidden && !dragIds && !dragColl) load().catch(() => {}); }, 5000);
+setInterval(() => { if (!busy && document.visibilityState === 'visible' && $('#pop').hidden && !ctxOpen() && $('#modal').hidden && !dragIds && !dragColl) load().catch(() => {}); }, 5000);
 load().catch((e) => toast(`Can't reach the tool: ${e.message}`, 'bad'));

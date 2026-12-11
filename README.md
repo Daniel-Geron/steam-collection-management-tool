@@ -11,13 +11,26 @@ It talks to the running Steam client through its CEF remote-debugging port (`loc
 
 ## Run
 
-Double-click `Steam Collections.bat`, or:
+Double-click **`Steam Collections.cmd`**. It starts the tool in the background (no console window) and opens it as its own app window (Chrome, Edge or Brave in app mode, so no tabs or address bar). Running it again while the tool is open just opens the window. The tool quits by itself about a minute and a half after you close the window, unless changes are still queued for an account that isn't logged in.
+
+For a desktop shortcut with no console flash at all, point it at:
 
 ```
-node server.mjs
+C:\Windows\System32\conhost.exe --headless node.exe server.mjs --background
 ```
 
-It opens `http://localhost:5717`. The tool creates Steam's `.cef-enable-remote-debugging` flag file; if Steam was started before the tool, use the **Restart Steam** button in the banner.
+with "Start in" set to this folder, and `public/icon.ico` as its icon.
+
+To see the server's log, use `Steam Collections (debug console).bat` instead (`node server.mjs`).
+
+The tool creates Steam's `.cef-enable-remote-debugging` flag file; if Steam was started before the tool, use the **Restart Steam** button in the banner.
+
+### Using it
+
+- **Right-click** a game for Play, Show in Steam library, Store page, Collections…, your recently used collections, Favorites, Hide, Copy name and more. With several games selected, it applies to all of them.
+- **Right-click** a collection in the sidebar to open, rename, move, delete it, or add the selected games to it.
+- **Double-click** a game to open the collections checklist.
+- Drag games onto a collection in the sidebar, or drag collections to reorder them.
 
 ### Choosing accounts
 
