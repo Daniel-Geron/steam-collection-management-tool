@@ -47,12 +47,63 @@ const serial = (fn) => (busy = busy.then(fn, fn));
 
 const isOnline = (accountId) => live.ready && live.steamid && steam.toAccountId(live.steamid) === accountId;
 
-async function refreshLive(accountId) {
+async function refreshLive(accountId, { afterOps = false } = {}) {
   const snap = await steam.readLive();
   if (steam.toAccountId(snap.steamid) !== accountId) return;
   const a = acct(accountId);
-  a.games = snap.games; a.collections = snap.collections; a.updated = Date.now();
+  a.games = snap.games; a.collections = snap.collections;
+  const restored = await guardNonSteam(accountId, a, { afterOps }).catch((e) => { log(`Non-Steam check failed: ${e.message}`, { level: 'error' }); return false; });
+  if (restored) {
+    const again = await steam.readLive();
+    a.games = again.games; a.collections = again.collections;
+    await guardNonSteam(accountId, a, { afterOps: true });
+  }
+  a.updated = Date.now();
   save();
+}
+
+// Steam keeps which collections non-Steam games are in only in a local file
+// (localconfig.vdf), not in Steam Cloud, and it loses that file when it's closed
+// in the middle of saving it (a PC restart or crash). So the tool keeps its own
+// copy, and if the non-Steam games suddenly drop out of their collections it puts
+// them back. Changes made through the tool update the copy instead.
+const nsFile = (id) => path.join(ROOT, 'data', `nonsteam-${id}.json`);
+function nsMap(colls) {
+  const m = {};
+  for (const c of colls) {
+    if (c.dynamic || isSystem(c)) continue;
+    const ids = c.apps.filter((x) => x >= 2 ** 31);
+    if (ids.length) m[c.id] = ids;
+  }
+  return m;
+}
+const nsCount = (m) => Object.values(m).reduce((n, ids) => n + ids.length, 0);
+async function guardNonSteam(accountId, a, { afterOps }) {
+  const now = nsMap(a.collections);
+  let saved = null;
+  try { saved = JSON.parse(fs.readFileSync(nsFile(accountId), 'utf8')); } catch { /* none yet */ }
+  const had = saved ? nsCount(saved.map) : 0, has = nsCount(now);
+  const lost = saved && had >= 10 && has < had * 0.3;
+  if (lost && !afterOps) {
+    const exists = new Set(a.games.map((g) => g.id));
+    const ops = [];
+    for (const [cid, ids] of Object.entries(saved.map)) {
+      const c = a.collections.find((x) => x.id === cid);
+      if (!c) continue;
+      const add = ids.filter((i) => exists.has(i) && !c.apps.includes(i));
+      if (add.length) ops.push({ op: 'add', coll: cid === 'favorite' || cid === 'hidden' ? { sysId: cid, name: c.name } : { id: cid, name: c.name }, appids: add });
+    }
+    if (ops.length) {
+      const persona = accounts().find((x) => x.accountId === accountId)?.persona || accountId;
+      backup(accountId, persona, a.collections, 'before-nonsteam-restore', true);
+      const res = await steam.applyLive(ops);
+      const n = ops.reduce((k, o, i) => k + (res[i]?.ok ? o.appids.length : 0), 0);
+      log(`Steam lost which collections ${persona}'s non-Steam games were in (it does this when it's closed while saving, e.g. by a PC restart). Put ${n} back.`, { level: 'warn', notice: true });
+      return true;
+    }
+  }
+  if (!lost || afterOps) fs.writeFileSync(nsFile(accountId), JSON.stringify({ at: Date.now(), map: now }));
+  return false;
 }
 
 const backedUp = new Set();
@@ -74,7 +125,7 @@ async function applyNow(accountId, persona, ops) {
   const skipped = res.reduce((n, r) => n + (r.skipped || 0), 0);
   failed.forEach((f) => log(`${persona}: couldn't ${f.op.op} "${f.op.coll?.name}": ${f.error}`, { level: 'error' }));
   if (skipped) log(`${persona}: skipped ${skipped} game(s) this account doesn't own`);
-  await refreshLive(accountId);
+  await refreshLive(accountId, { afterOps: true });
   return res;
 }
 
@@ -295,7 +346,13 @@ http.createServer(async (req, res) => {
     const [, acc, id] = img;
     if (!accounts().some((x) => x.accountId === acc)) return res.writeHead(404).end();
     const dir = path.join(steam.STEAM_DIR, 'userdata', acc, 'config', 'grid');
-    const hit = [`${id}.png`, `${id}.jpg`, `${id}p.png`, `${id}p.jpg`].map((f) => path.join(dir, f)).find((f) => fs.existsSync(f));
+    // custom grid art first (wide, then tall), then Steam's own local library cache
+    const cache = path.join(steam.STEAM_DIR, 'appcache', 'librarycache', id);
+    // (wide header art; newer games keep it as library_header.jpg in a hashed subfolder)
+    let dirs = [cache];
+    try { dirs = [cache, ...fs.readdirSync(cache, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => path.join(cache, e.name))]; } catch { /* not cached */ }
+    const cached = ['header.jpg', 'library_header.jpg'].flatMap((n) => dirs.map((d) => path.join(d, n)));
+    const hit = [...[`${id}.png`, `${id}.jpg`, `${id}p.png`, `${id}p.jpg`].map((f) => path.join(dir, f)), ...cached].find((f) => fs.existsSync(f));
     if (!hit) return res.writeHead(404).end();
     res.writeHead(200, { 'content-type': hit.endsWith('.png') ? 'image/png' : 'image/jpeg', 'cache-control': 'max-age=3600' });
     return fs.createReadStream(hit).pipe(res);

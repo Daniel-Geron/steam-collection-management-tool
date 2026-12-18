@@ -191,3 +191,8 @@ input:focus, select:focus { outline: none; border-color: var(--accent); box-shad
 .toast.warn { border-left-color: var(--warn); }
 .spin { display: inline-block; width: 12px; height: 12px; border: 2px solid var(--muted); border-top-color: transparent; border-radius: 50%; animation: s .7s linear infinite; }
 @keyframes s { to { transform: rotate(360deg); } }
+
+/* store link next to a Steam game's name */
+.game .store { background: transparent; border: 1px solid var(--line); color: var(--muted); border-radius: 10px; padding: 0 8px; font-size: 11px; line-height: 18px; flex-shrink: 0; opacity: 0; transition: opacity .1s, background .1s, color .1s; }
+.row:hover .game .store { opacity: 1; }
+.game .store:hover { background: var(--accent-2); border-color: var(--accent-2); color: #fff; }

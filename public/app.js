@@ -2,11 +2,18 @@ const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const SYS = new Set(['favorite', 'hidden']);
 const SHORTCUT = 1073741824;  // Steam's app type for non-Steam games added to the library
-const TYPES = { games: [1, SHORTCUT], nonsteam: [SHORTCUT], tools: [2, 4], demos: [8], music: [8192] };
+// Which Steam app types each "type" filter shows (non-Steam games are handled separately).
+const TYPES = { games: [1], steam: [1], nonsteam: [], tools: [2, 4], demos: [8], music: [8192] };
 const isShortcut = (g) => g.type === SHORTCUT || g.id >= 2 ** 31;
-// Steam store art first; then the account's local grid art; then a lettered placeholder.
+// Artwork: the tool first serves your custom grid art or Steam's local library cache,
+// then the store CDN's small capsule, then its header image (newer games only have
+// that one), then a lettered placeholder.
+const CDN = 'https://cdn.cloudflare.steamstatic.com/steam/apps';
 window.imgFail = (el) => {
-  if (!el.dataset.local) { el.dataset.local = 1; el.src = `/img/${cur}/${el.dataset.id}`; return; }
+  const id = el.dataset.id, step = +(el.dataset.step || 0) + 1;
+  el.dataset.step = step;
+  const next = id < 2 ** 31 ? [`${CDN}/${id}/capsule_184x69.jpg`, `${CDN}/${id}/header.jpg`][step - 1] : null;
+  if (next) { el.src = next; return; }
   const ph = document.createElement('span'); ph.className = 'ph'; ph.textContent = (el.dataset.name || '?').replace(/[^\p{L}\p{N}]+/gu, ' ').trim().slice(0, 2).toUpperCase() || '?';
   el.replaceWith(ph);
 };
@@ -32,6 +39,10 @@ async function load() {
   const j = JSON.stringify(s);
   if (j === lastJson) return;
   lastJson = j; S = s;
+  // one-time notices from the tool (e.g. it repaired something Steam lost)
+  const seen = +(store.get('noticeSeen') || 0);
+  for (const l of S.log.filter((l) => l.notice && l.at > seen).reverse()) toast(l.msg, 'warn', { label: 'OK', run: () => {} });
+  if (S.log[0]) store.set('noticeSeen', String(Math.max(seen, S.log[0].at)));
   if (!cur || !S.accounts.some((a) => a.accountId === cur)) cur = S.accounts[0]?.accountId;
   render();
 }
@@ -126,7 +137,8 @@ function renderSide() {
 
 function filteredByType(games) {
   const t = $('#type').value;
-  return t === 'all' ? games : games.filter((g) => g.unknown || TYPES[t].includes(g.type));
+  if (t === 'all') return games;
+  return games.filter((g) => isShortcut(g) ? t === 'games' || t === 'nonsteam' : g.unknown ? t !== 'nonsteam' : TYPES[t].includes(g.type));
 }
 
 function renderList() {
@@ -134,7 +146,7 @@ function renderList() {
   if (view !== 'all' && view !== 'uncat' && !collById(view) && !SYS.has(view)) view = 'all';
   let games = filteredByType(a.games);
   if (view === 'uncat') games = games.filter((g) => !(m.get(g.id) || []).some((c) => !SYS.has(c.id)));
-  else if (view !== 'all') { const s = new Set((collById(view) || sysColl(view)).apps); games = a.games.filter((g) => s.has(g.id)); }
+  else if (view !== 'all') { const s = new Set((collById(view) || sysColl(view)).apps); games = games.filter((g) => s.has(g.id)); }
   const hid = hiddenSet();
   if (view !== 'hidden' && !showHidden()) games = games.filter((g) => !hid.has(g.id));
   const q = $('#search').value.trim().toLowerCase();
@@ -157,8 +169,8 @@ function renderList() {
     const cs = (m.get(g.id) || []).slice().sort(byName);
     return `<div class="row ${sel.has(g.id) ? 'sel' : ''} ${hid.has(g.id) ? 'is-hidden' : ''}" data-i="${i}" data-id="${g.id}" draggable="true">
       <span class="chk"><input type="checkbox" ${sel.has(g.id) ? 'checked' : ''}></span>
-      <div class="game"><img loading="lazy" data-id="${g.id}" data-name="${esc(g.name)}" ${isShortcut(g) ? `data-local="1" src="/img/${cur}/${g.id}"` : `src="https://cdn.cloudflare.steamstatic.com/steam/apps/${g.id}/capsule_184x69.jpg"`} onerror="imgFail(this)" alt="">
-        <span class="t" title="${esc(g.name)}">${esc(g.name)}</span>${isShortcut(g) ? '<span class="tag ns">Non-Steam</span>' : ''}</div>
+      <div class="game"><img loading="lazy" data-id="${g.id}" data-name="${esc(g.name)}" src="/img/${cur}/${g.id}" onerror="imgFail(this)" alt="">
+        <span class="t" title="${esc(g.name)}">${esc(g.name)}</span>${isShortcut(g) ? '<span class="tag ns">Non-Steam</span>' : `<button class="store" data-store="${g.id}" title="Open the Steam store page">Store ↗</button>`}</div>
       <div class="chips">${cs.map((c) => `<span class="chip ${c.id === 'favorite' ? 'fav' : c.id === 'hidden' ? 'hid' : ''}" data-c="${esc(c.id)}">${esc(c.id === 'favorite' ? '★ Favorites' : c.name)}${c.editable ? `<button data-rm="${esc(c.id)}" title="Remove from ${esc(c.name)}">×</button>` : ''}</span>`).join('')}
         <button class="addchip" data-add="${g.id}">+ collections</button>
         <button class="addchip" data-hide="${g.id}">${hid.has(g.id) ? 'unhide' : 'hide'}</button></div>
@@ -468,8 +480,9 @@ $('#mirror').onchange = async (e) => {
   const x = await api('/api/settings', { mirror: e.target.checked, from: cur }).finally(() => setBusy(false)); S = x.state; render();
   toast(e.target.checked ? 'Changes now apply to both accounts' : 'Changes now apply to the selected account only'); };
 $('#search').oninput = () => renderList();
-$('#type').onchange = () => { renderSide(); renderList(); };
-$('#sort').onchange = () => renderList();
+$('#type').onchange = () => { store.set('type', $('#type').value); renderSide(); renderList(); };
+$('#sort').onchange = () => { store.set('sort', $('#sort').value); renderList(); };
+for (const k of ['type', 'sort']) { const v = store.get(k); if (v && [...$('#' + k).options].some((o) => o.value === v)) $('#' + k).value = v; }
 $('#btn-new').onclick = newCollection;
 $('#btn-reorder').onclick = reorder;
 $('#btn-copy').onclick = copyLayout;
@@ -493,6 +506,7 @@ $('#list').onclick = (e) => {
   const rm = e.target.closest('[data-rm]');
   if (rm) { const c = acc().collections.find((c) => c.id === rm.dataset.rm); const g = shown[i];
     return send([{ op: 'remove', coll: ref(c), appids: [id] }], `Removed “${g.name}” from “${c.name}”`); }
+  if (e.target.closest('[data-store]')) return openSteam(`steam://store/${id}`);
   if (e.target.closest('[data-hide]')) return setHidden(sel.has(id) && sel.size > 1 ? [...sel] : [id], !hiddenSet().has(id));
   if (e.target.closest('[data-add]')) return checklist(e.target, sel.has(id) && sel.size > 1 ? [...sel] : [id]);
   if (e.target.tagName === 'INPUT') e.preventDefault();
